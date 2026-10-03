@@ -1,0 +1,20 @@
+# Cloudflare Workers configuration. See README.md for the deploy steps.
+
+name = "recovery-journal-proxy"
+main = "src/index.js"
+compatibility_date = "2026-09-01"
+
+[vars]
+# The model the summaries are written by. The API key is not set here: it is
+# stored as an encrypted secret with `npx wrangler secret put ANTHROPIC_API_KEY`
+# so it never appears in this repository.
+MODEL = "claude-sonnet-5-5"
+
+# Optional rate limit per caller address, so a leaked URL cannot be used to run
+# up the bill. Uncomment after checking the current syntax at
+# https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/
+#
+# [[ratelimits]]
+# name = "RATE_LIMITER"
+# namespace_id = "1001"
+# simple = { limit = 10, period = 60 }
