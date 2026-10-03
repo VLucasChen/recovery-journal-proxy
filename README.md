@@ -1,0 +1,132 @@
+# Recovery Journal summary proxy
+
+A Cloudflare Worker that sits between the Recovery Journal iOS app and the
+language model that writes its summaries.
+
+The app must never contain the model's API key, because anything shipped
+inside an app can be extracted from it. The key is stored only as an
+encrypted secret on this Worker. The app sends the entries for a period here,
+the Worker attaches the key, asks the model for a summary in a fixed shape,
+checks the answer, and returns it. The Worker has no database and keeps
+nothing.
+
+## What it checks
+
+- **The request.** Dates, ratings from 0 to 10, at most 62 entries, notes of
+  at most 4000 characters, measurements from 0 to 180 degrees. Unknown fields
+  are dropped before anything is sent to the model.
+- **The model's answer.** The model is given one tool, `record_summary`, and
+  is required to call it, so it answers with structured input rather than
+  prose. That input is then checked again here:
+  - an overview and at least one point must be present;
+  - every source must name an entry that was actually sent;
+  - every quote must be copied exactly from the cited note, or it is emptied
+    (the app then links the entry without highlighting a sentence);
+  - a point left without a genuine source is dropped;
+  - `changesSinceLast` is only kept when a previous summary was sent.
+
+  An answer that fails these checks is refused with `502 invalid_model_output`
+  rather than passed on, so the app never stores a malformed summary.
+
+## API
+
+`POST /summarise`
+
+```json
+{
+  "periodStart": "2026-09-28",
+  "periodEnd": "2026-10-04",
+  "entries": [
+    {
+      "id": "6F1C…",
+      "date": "2026-09-28",
+      "note": "Shoulder stiff in the morning.",
+      "painLevel": 6,
+      "mobility": 4,
+      "measurements": [{ "side": "right", "peakAngle": 97 }]
+    }
+  ],
+  "previousSummary": {
+    "periodStart": "2026-09-21",
+    "periodEnd": "2026-09-27",
+    "overview": "…",
+    "points": ["…"]
+  }
+}
+```
+
+`previousSummary` may be `null`. `measurements` may be omitted.
+
+A successful answer:
+
+```json
+{
+  "overview": "…",
+  "points": [
+    { "text": "…", "sources": [{ "entryId": "6F1C…", "quote": "Shoulder stiff in the morning." }] }
+  ],
+  "changesSinceLast": "…"
+}
+```
+
+Errors are `{ "error": { "code": "…", "message": "…" } }`:
+
+| Status | Code | Meaning |
+|---|---|---|
+| 400 | `invalid_json`, `invalid_request` | The app sent something malformed |
+| 404, 405 | `not_found`, `method_not_allowed` | Wrong path or method |
+| 413 | `too_large` | Request over 200 KB |
+| 429 | `rate_limited` | Only when the optional rate limit is on |
+| 500 | `not_configured` | No API key set on the Worker |
+| 502 | `upstream_failed`, `invalid_model_output` | The model failed, or answered in the wrong shape |
+| 503 | `upstream_failed` | The model provider is busy |
+| 504 | `upstream_failed` | The model took more than 45 seconds |
+
+## Tests
+
+```bash
+npm test
+```
+
+The model is replaced with a stub in every test, so they run offline and cost
+nothing.
+
+## Running it locally for the simulator
+
+```bash
+npm run dev:local
+```
+
+This serves the Worker at `http://127.0.0.1:8787/summarise`. Without an API
+key it uses a stand-in model that builds a summary from the entries it is
+given, so the whole summary flow in the app can be tried without deploying or
+paying for anything. `MOCK_DELAY_MS`, and `MOCK_FAIL=busy` or
+`MOCK_FAIL=garbage`, simulate a slow, overloaded or malformed answer.
+
+With a real key:
+
+```bash
+ANTHROPIC_API_KEY=sk-ant-... npm run dev:local
+```
+
+To point a simulator build at it, run the app with the environment variable
+`SUMMARY_ENDPOINT=http://127.0.0.1:8787/summarise` (in Xcode: Product, Scheme,
+Edit Scheme, Run, Arguments, Environment Variables). Debug builds only.
+
+## Deploying
+
+You need a Cloudflare account (the free plan is enough) and an Anthropic API
+key.
+
+```bash
+npx wrangler login
+npx wrangler secret put ANTHROPIC_API_KEY
+npx wrangler deploy
+```
+
+`wrangler deploy` prints the Worker's address, for example
+`https://recovery-journal-proxy.<your-subdomain>.workers.dev`. Put that
+address, followed by `/summarise`, in `SummaryService.swift` in the app as
+`deployedEndpoint`.
+
+To change the model, edit `MODEL` in `wrangler.toml` and deploy again.
