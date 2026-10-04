@@ -1,7 +1,7 @@
 # Recovery Journal summary proxy
 
-A Cloudflare Worker that sits between the Recovery Journal iOS app and the
-language model that writes its summaries.
+A Cloudflare Worker that sits between the Recovery Journal iOS app and
+Google's Gemini model, which writes its summaries.
 
 The app must never contain the model's API key, because anything shipped
 inside an app can be extracted from it. The key is stored only as an
@@ -15,15 +15,18 @@ nothing.
 - **The request.** Dates, ratings from 0 to 10, at most 62 entries, notes of
   at most 4000 characters, measurements from 0 to 180 degrees. Unknown fields
   are dropped before anything is sent to the model.
-- **The model's answer.** The model is given one tool, `record_summary`, and
-  is required to call it, so it answers with structured input rather than
-  prose. That input is then checked again here:
+- **The model's answer.** The schema is sent to Gemini as its response
+  schema (`responseMimeType: application/json` with `responseJsonSchema`), so
+  it answers with JSON in that shape rather than prose. A schema is a strong
+  request rather than a guarantee, so the answer is checked again here:
   - an overview and at least one point must be present;
   - every source must name an entry that was actually sent;
   - every quote must be copied exactly from the cited note, or it is emptied
     (the app then links the entry without highlighting a sentence);
   - a point left without a genuine source is dropped;
-  - `changesSinceLast` is only kept when a previous summary was sent.
+  - `changesSinceLast` is only kept when a previous summary was sent;
+  - an answer that was blocked, cut off by the token limit, or is not valid
+    JSON is refused, and the model's reasoning ("thought") parts are ignored.
 
   An answer that fails these checks is refused with `502 invalid_model_output`
   rather than passed on, so the app never stores a malformed summary.
@@ -79,7 +82,7 @@ Errors are `{ "error": { "code": "…", "message": "…" } }`:
 | 429 | `rate_limited` | Only when the optional rate limit is on |
 | 500 | `not_configured` | No API key set on the Worker |
 | 502 | `upstream_failed`, `invalid_model_output` | The model failed, or answered in the wrong shape |
-| 503 | `upstream_failed` | The model provider is busy |
+| 503 | `upstream_failed` | Gemini is busy, or the free tier's quota is used up |
 | 504 | `upstream_failed` | The model took more than 45 seconds |
 
 ## Tests
@@ -106,7 +109,7 @@ paying for anything. `MOCK_DELAY_MS`, and `MOCK_FAIL=busy` or
 With a real key:
 
 ```bash
-ANTHROPIC_API_KEY=sk-ant-... npm run dev:local
+GEMINI_API_KEY=... npm run dev:local
 ```
 
 To point a simulator build at it, run the app with the environment variable
@@ -115,12 +118,19 @@ Edit Scheme, Run, Arguments, Environment Variables). Debug builds only.
 
 ## Deploying
 
-You need a Cloudflare account (the free plan is enough) and an Anthropic API
-key.
+You need a Cloudflare account (the free plan is enough) and a Gemini API key
+from Google AI Studio (https://aistudio.google.com/apikey).
+
+**Use a key on a paid (billing enabled) project for real journal entries.**
+Google's terms say that on the free tier, prompts and answers may be used to
+improve Google's products and may be read by human reviewers, and ask that no
+sensitive or personal information be sent. Recovery journals are health
+information, and the app tells patients nothing is kept by the summary
+service. A free key is fine for trying the proxy with made-up entries.
 
 ```bash
 npx wrangler login
-npx wrangler secret put ANTHROPIC_API_KEY
+npx wrangler secret put GEMINI_API_KEY
 npx wrangler deploy
 ```
 
@@ -129,4 +139,5 @@ npx wrangler deploy
 address, followed by `/summarise`, in `SummaryService.swift` in the app as
 `deployedEndpoint`.
 
-To change the model, edit `MODEL` in `wrangler.toml` and deploy again.
+To change the model, edit `MODEL` in `wrangler.toml` and deploy again. The
+current model names are listed at https://ai.google.dev/gemini-api/docs/models.
