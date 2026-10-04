@@ -8,7 +8,7 @@ import { afterEach, describe, test } from "node:test";
 import worker from "../src/index.js";
 import { parseModelSummary, parseSummaryRequest } from "../src/summary.js";
 
-const env = { ANTHROPIC_API_KEY: "test-key", MODEL: "test-model" };
+const env = { GEMINI_API_KEY: "test-key", MODEL: "test-model" };
 
 function validRequest(overrides = {}) {
   return {
@@ -37,15 +37,20 @@ afterEach(() => {
   globalThis.fetch = realFetch;
 });
 
-function stubModel(toolInput, { status = 200 } = {}) {
+/// Answers as Gemini's generateContent does. `answer` is turned into the JSON
+/// text of the reply unless `raw` gives the whole response body instead.
+function stubModel(answer, { status = 200, raw } = {}) {
   const calls = [];
   globalThis.fetch = async (url, init) => {
     calls.push({ url, init, body: JSON.parse(init.body) });
     if (status !== 200) {
       return new Response("upstream says no", { status });
     }
-    return Response.json({
-      content: [{ type: "tool_use", name: "record_summary", input: toolInput }],
+    return Response.json(raw ?? {
+      candidates: [{
+        finishReason: "STOP",
+        content: { role: "model", parts: [{ text: JSON.stringify(answer) }] },
+      }],
     });
   };
   return calls;
@@ -143,11 +148,37 @@ describe("worker", () => {
     assert.equal(body.points[0].sources[0].entryId, "a");
 
     assert.equal(calls.length, 1);
-    assert.equal(calls[0].init.headers["x-api-key"], "test-key");
-    assert.equal(calls[0].body.model, "test-model");
-    assert.deepEqual(calls[0].body.tool_choice, { type: "tool", name: "record_summary" });
+    assert.equal(calls[0].url, "https://generativelanguage.googleapis.com/v1beta/models/test-model:generateContent");
+    assert.equal(calls[0].init.headers["x-goog-api-key"], "test-key");
+    assert.equal(calls[0].url.includes("test-key"), false);
+    assert.equal(calls[0].body.generationConfig.responseMimeType, "application/json");
+    assert.equal(calls[0].body.generationConfig.responseJsonSchema.required.includes("points"), true);
     assert.equal(JSON.stringify(body).includes("test-key"), false);
   });
+
+  test("ignores the model's thought parts and reads only the answer", async () => {
+    stubModel(null, { raw: { candidates: [{ finishReason: "STOP", content: { parts: [
+      { text: "Let me think about the entries...", thought: true },
+      { text: JSON.stringify({ overview: "Steady.", points: [{ text: "Real.", sources: [{ entryId: "c", quote: "" }] }], changesSinceLast: null }) },
+    ] } }] } });
+    const response = await worker.fetch(post(validRequest()), env);
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).overview, "Steady.");
+  });
+
+  for (const [label, raw] of [
+    ["a blocked prompt", { promptFeedback: { blockReason: "SAFETY" } }],
+    ["an answer cut off by the token limit", { candidates: [{ finishReason: "MAX_TOKENS", content: { parts: [{ text: "{\"overview\": \"Ste" }] } }] }],
+    ["an answer that is not JSON", { candidates: [{ finishReason: "STOP", content: { parts: [{ text: "Here is your summary!" }] } }] }],
+    ["no candidates at all", {}],
+  ]) {
+    test(`answers 502 for ${label}`, async () => {
+      stubModel(null, { raw });
+      const response = await worker.fetch(post(validRequest()), env);
+      assert.equal(response.status, 502);
+      assert.equal((await response.json()).error.code, "invalid_model_output");
+    });
+  }
 
   test("answers 502 when the model's output does not fit the schema", async () => {
     stubModel({ overview: 42 });
@@ -156,11 +187,13 @@ describe("worker", () => {
     assert.equal((await response.json()).error.code, "invalid_model_output");
   });
 
-  test("answers 503 when the model provider is overloaded", async () => {
-    stubModel({}, { status: 529 });
-    const response = await worker.fetch(post(validRequest()), env);
-    assert.equal(response.status, 503);
-  });
+  for (const status of [429, 503]) {
+    test(`answers 503 when Gemini answers ${status}`, async () => {
+      stubModel({}, { status });
+      const response = await worker.fetch(post(validRequest()), env);
+      assert.equal(response.status, 503);
+    });
+  }
 
   test("rejects bad JSON before calling the model", async () => {
     const calls = stubModel({});

@@ -2,7 +2,7 @@
 //
 // The app never holds the language model's API key. It sends the entries for
 // a period here; this Worker attaches the key, which lives only in the
-// Worker's encrypted secrets, asks the model for a summary in a fixed shape,
+// Worker's encrypted secrets, asks Gemini for a summary in a fixed shape,
 // checks the answer, and returns it. Nothing is stored: the Worker has no
 // database and keeps no copy of the entries.
 
@@ -10,16 +10,15 @@ import {
   LIMITS,
   ModelOutputError,
   RequestError,
-  SUMMARY_TOOL,
+  SUMMARY_SCHEMA,
   SYSTEM_PROMPT,
   buildUserMessage,
   parseModelSummary,
   parseSummaryRequest,
 } from "./summary.js";
 
-const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
-const ANTHROPIC_VERSION = "2023-06-01";
-const DEFAULT_MODEL = "claude-sonnet-5-5";
+const GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models";
+const DEFAULT_MODEL = "gemini-3.8-flash";
 const MODEL_TIMEOUT_MS = 45_000;
 
 function json(status, body) {
@@ -52,22 +51,31 @@ async function readJsonBody(request) {
 }
 
 async function askModel(summaryRequest, env) {
+  const model = env.MODEL || DEFAULT_MODEL;
+
   let response;
   try {
-    response = await fetch(ANTHROPIC_URL, {
+    response = await fetch(`${GEMINI_BASE_URL}/${model}:generateContent`, {
       method: "POST",
       headers: {
         "content-type": "application/json",
-        "x-api-key": env.ANTHROPIC_API_KEY,
-        "anthropic-version": ANTHROPIC_VERSION,
+        // Sent as a header rather than in the URL, so the key does not end up
+        // in any log that records addresses.
+        "x-goog-api-key": env.GEMINI_API_KEY,
       },
       body: JSON.stringify({
-        model: env.MODEL || DEFAULT_MODEL,
-        max_tokens: 2000,
-        system: SYSTEM_PROMPT,
-        tools: [SUMMARY_TOOL],
-        tool_choice: { type: "tool", name: SUMMARY_TOOL.name },
-        messages: [{ role: "user", content: buildUserMessage(summaryRequest) }],
+        systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+        contents: [{ role: "user", parts: [{ text: buildUserMessage(summaryRequest) }] }],
+        generationConfig: {
+          // Makes the model answer with JSON in the schema's shape.
+          responseMimeType: "application/json",
+          responseJsonSchema: SUMMARY_SCHEMA,
+          // A summary is a factual restatement, so variety is not wanted.
+          temperature: 0.2,
+          // Room for the model's reasoning as well as the answer; the answer
+          // itself is well under 2000 tokens.
+          maxOutputTokens: 8192,
+        },
       }),
       signal: AbortSignal.timeout(MODEL_TIMEOUT_MS),
     });
@@ -84,7 +92,8 @@ async function askModel(summaryRequest, env) {
     // The model provider's error body can mention account details, so it is
     // logged for the owner rather than passed back to the app.
     console.error("Model request failed", response.status, await response.text());
-    const busy = response.status === 429 || response.status === 529;
+    // 429 is also what the free tier answers once its daily quota is used.
+    const busy = response.status === 429 || response.status === 503;
     throw new RequestError(
       busy ? 503 : 502,
       "upstream_failed",
@@ -92,15 +101,30 @@ async function askModel(summaryRequest, env) {
     );
   }
 
-  const message = await response.json();
-  const toolUse = Array.isArray(message?.content)
-    ? message.content.find((block) => block?.type === "tool_use" && block?.name === SUMMARY_TOOL.name)
-    : undefined;
+  const body = await response.json();
 
-  if (!toolUse) {
-    throw new ModelOutputError("The model did not answer with the summary tool.");
+  if (body?.promptFeedback?.blockReason) {
+    throw new ModelOutputError(`The request was blocked: ${body.promptFeedback.blockReason}.`);
   }
-  return toolUse.input;
+
+  const candidate = body?.candidates?.[0];
+  if (candidate?.finishReason !== "STOP") {
+    // MAX_TOKENS would leave the JSON cut off part way; SAFETY and the
+    // others mean no usable answer was written.
+    throw new ModelOutputError(`The model stopped early: ${candidate?.finishReason ?? "no answer"}.`);
+  }
+
+  // Parts marked as thoughts are the model's reasoning, not its answer.
+  const text = (candidate.content?.parts ?? [])
+    .filter((part) => typeof part?.text === "string" && part.thought !== true)
+    .map((part) => part.text)
+    .join("");
+
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new ModelOutputError("The answer was not valid JSON.");
+  }
 }
 
 export default {
@@ -113,7 +137,7 @@ export default {
     if (request.method !== "POST") {
       return errorResponse(405, "method_not_allowed", "Use POST.");
     }
-    if (!env.ANTHROPIC_API_KEY) {
+    if (!env.GEMINI_API_KEY) {
       return errorResponse(500, "not_configured", "The summary service has no API key configured.");
     }
 

@@ -1,8 +1,8 @@
 // Runs the Worker on this computer at http://127.0.0.1:8787 for developing the
 // app in the simulator, without deploying anything.
 //
-//   npm run dev:local                          uses a stand-in model (no key, no cost)
-//   ANTHROPIC_API_KEY=... npm run dev:local     uses the real model
+//   npm run dev:local                        uses a stand-in model (no key, no cost)
+//   GEMINI_API_KEY=... npm run dev:local     uses the real model
 //
 // Optional settings for the stand-in model:
 //   MOCK_DELAY_MS=3000   how long it takes to answer (to see the progress state)
@@ -17,9 +17,9 @@ import { createServer } from "node:http";
 import worker from "../src/index.js";
 
 const PORT = Number(process.env.PORT ?? 8787);
-const useRealModel = Boolean(process.env.ANTHROPIC_API_KEY);
+const useRealModel = Boolean(process.env.GEMINI_API_KEY);
 const env = {
-  ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY ?? "local-stand-in",
+  GEMINI_API_KEY: process.env.GEMINI_API_KEY ?? "local-stand-in",
   MODEL: process.env.MODEL,
 };
 
@@ -68,23 +68,26 @@ function standInSummary(request) {
 if (!useRealModel) {
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (url, init) => {
-    if (!String(url).startsWith("https://api.anthropic.com/")) {
+    if (!String(url).startsWith("https://generativelanguage.googleapis.com/")) {
       return realFetch(url, init);
     }
     await new Promise((resolve) => setTimeout(resolve, Number(process.env.MOCK_DELAY_MS ?? 1500)));
 
     if (process.env.MOCK_FAIL === "busy") {
-      return new Response("overloaded", { status: 529 });
+      return new Response("overloaded", { status: 503 });
     }
+
+    const reply = (text) => Response.json({
+      candidates: [{ finishReason: "STOP", content: { role: "model", parts: [{ text }] } }],
+    });
+
     if (process.env.MOCK_FAIL === "garbage") {
-      return Response.json({ content: [{ type: "tool_use", name: "record_summary", input: { overview: 7 } }] });
+      return reply(JSON.stringify({ overview: 7 }));
     }
 
     const body = JSON.parse(init.body);
-    const journal = body.messages[0].content.match(/<journal>\n([\s\S]*)\n<\/journal>/)[1];
-    return Response.json({
-      content: [{ type: "tool_use", name: "record_summary", input: standInSummary(JSON.parse(journal)) }],
-    });
+    const journal = body.contents[0].parts[0].text.match(/<journal>\n([\s\S]*)\n<\/journal>/)[1];
+    return reply(JSON.stringify(standInSummary(JSON.parse(journal))));
   };
 }
 
