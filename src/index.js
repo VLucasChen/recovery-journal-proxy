@@ -19,7 +19,16 @@ import {
 
 const GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models";
 const DEFAULT_MODEL = "gemini-3.8-flash";
-const MODEL_TIMEOUT_MS = 45_000;
+const DEFAULT_FALLBACK_MODEL = "gemini-3.5-flash";
+
+/// The whole answer, retries included, must arrive within this, leaving room
+/// inside the app's own 60 second wait.
+const TOTAL_BUDGET_MS = 50_000;
+const DEFAULT_RETRY_DELAY_MS = 1_000;
+
+/// Thrown when Gemini says it is overloaded or rate limited. Kept apart from
+/// other failures because only this one is worth trying again.
+class BusyError extends Error {}
 
 function json(status, body) {
   return new Response(JSON.stringify(body), {
@@ -50,9 +59,49 @@ async function readJsonBody(request) {
   }
 }
 
+/// Asks Gemini, retrying when it is busy. A busy model usually answers 503 at
+/// once, so retrying costs little time. The second try goes to a different
+/// model, which runs on separate capacity and is often free when the first is
+/// not; the third goes back to the main model after a longer pause.
 async function askModel(summaryRequest, env) {
-  const model = env.MODEL || DEFAULT_MODEL;
+  const primary = env.MODEL || DEFAULT_MODEL;
+  const fallback = env.FALLBACK_MODEL || DEFAULT_FALLBACK_MODEL;
+  const delay = Number(env.RETRY_DELAY_MS ?? DEFAULT_RETRY_DELAY_MS);
+  const attempts = [
+    { model: primary, waitBefore: 0 },
+    { model: fallback, waitBefore: delay },
+    { model: primary, waitBefore: delay * 2 },
+  ];
 
+  const deadline = Date.now() + TOTAL_BUDGET_MS;
+
+  for (const [index, attempt] of attempts.entries()) {
+    if (attempt.waitBefore > 0) {
+      await new Promise((resolve) => setTimeout(resolve, attempt.waitBefore));
+    }
+
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
+
+    try {
+      return await askOnce(attempt.model, summaryRequest, env, remaining);
+    } catch (error) {
+      const isLast = index === attempts.length - 1;
+      if (!(error instanceof BusyError) || isLast) {
+        throw error instanceof BusyError ? busyRequestError() : error;
+      }
+      console.warn(`${attempt.model} was busy, trying again.`);
+    }
+  }
+
+  throw busyRequestError();
+}
+
+function busyRequestError() {
+  return new RequestError(503, "upstream_failed", "The summary service is busy. Try again in a minute.");
+}
+
+async function askOnce(model, summaryRequest, env, timeoutMs) {
   let response;
   try {
     response = await fetch(`${GEMINI_BASE_URL}/${model}:generateContent`, {
@@ -77,7 +126,7 @@ async function askModel(summaryRequest, env) {
           maxOutputTokens: 8192,
         },
       }),
-      signal: AbortSignal.timeout(MODEL_TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (error) {
     const timedOut = error?.name === "TimeoutError";
@@ -91,14 +140,12 @@ async function askModel(summaryRequest, env) {
   if (!response.ok) {
     // The model provider's error body can mention account details, so it is
     // logged for the owner rather than passed back to the app.
-    console.error("Model request failed", response.status, await response.text());
-    // 429 is also what the free tier answers once its daily quota is used.
-    const busy = response.status === 429 || response.status === 503;
-    throw new RequestError(
-      busy ? 503 : 502,
-      "upstream_failed",
-      busy ? "The summary service is busy. Try again in a minute." : "The summary service returned an error.",
-    );
+    console.error(`${model} request failed`, response.status, await response.text());
+    // 429 is also what the free tier answers once its per-minute quota is used.
+    if (response.status === 429 || response.status === 503) {
+      throw new BusyError();
+    }
+    throw new RequestError(502, "upstream_failed", "The summary service returned an error.");
   }
 
   const body = await response.json();
@@ -141,8 +188,8 @@ export default {
       return errorResponse(500, "not_configured", "The summary service has no API key configured.");
     }
 
-    // Optional: limits how often one address can ask, so a leaked URL cannot
-    // be used to run up the bill. Configured in wrangler.toml.
+    // Limits how often one address can ask, so the proxy address, which can
+    // be read out of the app, cannot be used to spend the Gemini quota.
     if (env.RATE_LIMITER) {
       const address = request.headers.get("cf-connecting-ip") ?? "unknown";
       const { success } = await env.RATE_LIMITER.limit({ key: address });

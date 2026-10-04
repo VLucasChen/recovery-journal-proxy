@@ -9,12 +9,17 @@ compatibility_date = "2026-09-01"
 # it is stored as an encrypted secret with `npx wrangler secret put GEMINI_API_KEY`
 # so it never appears in this repository.
 MODEL = "gemini-3.8-flash"
+# Tried when the main model answers that it is overloaded. A different model
+# runs on separate capacity, so it is often available when the first is not.
+FALLBACK_MODEL = "gemini-3.5-flash"
 
-# Optional rate limit per caller address, so a leaked URL cannot be used to run
-# up the bill. Uncomment after checking the current syntax at
-# https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/
-#
-# [[ratelimits]]
-# name = "RATE_LIMITER"
-# namespace_id = "1001"
-# simple = { limit = 10, period = 60 }
+# A limit per caller address, so the proxy's address, which ships inside the
+# app and can be read out of it, cannot be used to spend the Gemini quota.
+# Ten summaries a minute is far more than one patient ever needs.
+[[ratelimits]]
+name = "RATE_LIMITER"
+namespace_id = "1001"
+
+  [ratelimits.simple]
+  limit = 10
+  period = 60

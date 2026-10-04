@@ -8,7 +8,7 @@ import { afterEach, describe, test } from "node:test";
 import worker from "../src/index.js";
 import { parseModelSummary, parseSummaryRequest } from "../src/summary.js";
 
-const env = { GEMINI_API_KEY: "test-key", MODEL: "test-model" };
+const env = { GEMINI_API_KEY: "test-key", MODEL: "test-model", FALLBACK_MODEL: "backup-model", RETRY_DELAY_MS: "0" };
 
 function validRequest(overrides = {}) {
   return {
@@ -188,12 +188,37 @@ describe("worker", () => {
   });
 
   for (const status of [429, 503]) {
-    test(`answers 503 when Gemini answers ${status}`, async () => {
-      stubModel({}, { status });
+    test(`answers 503 after three tries when Gemini keeps answering ${status}`, async () => {
+      const calls = stubModel({}, { status });
       const response = await worker.fetch(post(validRequest()), env);
       assert.equal(response.status, 503);
+      assert.deepEqual(
+        calls.map((call) => call.url.match(/models\/(.+):/)[1]),
+        ["test-model", "backup-model", "test-model"],
+      );
     });
   }
+
+  test("falls back to the second model when the first is busy", async () => {
+    const answer = { overview: "Steady.", points: [{ text: "Real.", sources: [{ entryId: "c", quote: "" }] }], changesSinceLast: null };
+    const calls = [];
+    globalThis.fetch = async (url, init) => {
+      calls.push(url);
+      if (url.includes("test-model")) return new Response("busy", { status: 503 });
+      return Response.json({ candidates: [{ finishReason: "STOP", content: { parts: [{ text: JSON.stringify(answer) }] } }] });
+    };
+    const response = await worker.fetch(post(validRequest()), env);
+    assert.equal(response.status, 200);
+    assert.equal(calls.length, 2);
+    assert.match(calls[1], /backup-model/);
+  });
+
+  test("does not retry an error that is not about load", async () => {
+    const calls = stubModel({}, { status: 400 });
+    const response = await worker.fetch(post(validRequest()), env);
+    assert.equal(response.status, 502);
+    assert.equal(calls.length, 1);
+  });
 
   test("rejects bad JSON before calling the model", async () => {
     const calls = stubModel({});
