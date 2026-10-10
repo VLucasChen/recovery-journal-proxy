@@ -8,10 +8,10 @@ compatibility_date = "2026-09-01"
 # The Gemini model the summaries are written by. The API key is not set here:
 # it is stored as an encrypted secret with `npx wrangler secret put GEMINI_API_KEY`
 # so it never appears in this repository.
-MODEL = "gemini-3.8-flash"
-# Tried when the main model answers that it is overloaded. A different model
+MODEL = "gemini-3.5-flash"
+# Tried when the main model is overloaded or too slow. A different model
 # runs on separate capacity, so it is often available when the first is not.
-FALLBACK_MODEL = "gemini-3.5-flash"
+FALLBACK_MODEL = "gemini-3.8-flash"
 
 # A limit per caller address, so the proxy's address, which ships inside the
 # app and can be read out of it, cannot be used to spend the Gemini quota.

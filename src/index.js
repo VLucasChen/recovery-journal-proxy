@@ -18,8 +18,8 @@ import {
 } from "./summary.js";
 
 const GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models";
-const DEFAULT_MODEL = "gemini-3.8-flash";
-const DEFAULT_FALLBACK_MODEL = "gemini-3.5-flash";
+const DEFAULT_MODEL = "gemini-3.5-flash";
+const DEFAULT_FALLBACK_MODEL = "gemini-3.8-flash";
 
 /// The whole answer, retries included, must arrive within this, leaving room
 /// inside the app's own 60 second wait.
