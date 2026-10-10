@@ -26,9 +26,18 @@ const DEFAULT_FALLBACK_MODEL = "gemini-3.5-flash";
 const TOTAL_BUDGET_MS = 50_000;
 const DEFAULT_RETRY_DELAY_MS = 1_000;
 
+/// The longest one model call may take before the next attempt is tried. A
+/// model that hangs rather than answering busy would otherwise use the whole
+/// budget, and the fallback model would never get a turn.
+const DEFAULT_ATTEMPT_TIMEOUT_MS = 20_000;
+
 /// Thrown when Gemini says it is overloaded or rate limited. Kept apart from
 /// other failures because only this one is worth trying again.
 class BusyError extends Error {}
+
+/// Thrown when one model call runs past its own time limit. Retried like a
+/// busy answer, because a different model or a second try often answers.
+class SlowError extends Error {}
 
 function json(status, body) {
   return new Response(JSON.stringify(body), {
@@ -67,6 +76,7 @@ async function askModel(summaryRequest, env) {
   const primary = env.MODEL || DEFAULT_MODEL;
   const fallback = env.FALLBACK_MODEL || DEFAULT_FALLBACK_MODEL;
   const delay = Number(env.RETRY_DELAY_MS ?? DEFAULT_RETRY_DELAY_MS);
+  const attemptTimeout = Number(env.ATTEMPT_TIMEOUT_MS ?? DEFAULT_ATTEMPT_TIMEOUT_MS);
   const attempts = [
     { model: primary, waitBefore: 0 },
     { model: fallback, waitBefore: delay },
@@ -74,6 +84,7 @@ async function askModel(summaryRequest, env) {
   ];
 
   const deadline = Date.now() + TOTAL_BUDGET_MS;
+  let lastFailure = null;
 
   for (const [index, attempt] of attempts.entries()) {
     if (attempt.waitBefore > 0) {
@@ -84,17 +95,23 @@ async function askModel(summaryRequest, env) {
     if (remaining <= 0) break;
 
     try {
-      return await askOnce(attempt.model, summaryRequest, env, remaining);
+      return await askOnce(attempt.model, summaryRequest, env, Math.min(remaining, attemptTimeout));
     } catch (error) {
-      const isLast = index === attempts.length - 1;
-      if (!(error instanceof BusyError) || isLast) {
-        throw error instanceof BusyError ? busyRequestError() : error;
+      const canRetry = error instanceof BusyError || error instanceof SlowError;
+      if (!canRetry) throw error;
+
+      lastFailure = error;
+      if (index < attempts.length - 1) {
+        console.warn(`${attempt.model} was ${error instanceof SlowError ? "too slow" : "busy"}, trying again.`);
       }
-      console.warn(`${attempt.model} was busy, trying again.`);
     }
   }
 
-  throw busyRequestError();
+  throw lastFailure instanceof SlowError ? slowRequestError() : busyRequestError();
+}
+
+function slowRequestError() {
+  return new RequestError(504, "upstream_failed", "The summary service took too long to answer.");
 }
 
 function busyRequestError() {
@@ -129,12 +146,11 @@ async function askOnce(model, summaryRequest, env, timeoutMs) {
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (error) {
-    const timedOut = error?.name === "TimeoutError";
-    throw new RequestError(
-      timedOut ? 504 : 502,
-      "upstream_failed",
-      timedOut ? "The summary service took too long to answer." : "The summary service could not be reached.",
-    );
+    if (error?.name === "TimeoutError") {
+      console.warn(`${model} did not answer within ${timeoutMs} ms.`);
+      throw new SlowError();
+    }
+    throw new RequestError(502, "upstream_failed", "The summary service could not be reached.");
   }
 
   if (!response.ok) {

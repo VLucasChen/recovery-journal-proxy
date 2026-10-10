@@ -213,6 +213,37 @@ describe("worker", () => {
     assert.match(calls[1], /backup-model/);
   });
 
+  test("moves on to the fallback model when the first one hangs", async () => {
+    const answer = { overview: "Steady.", points: [{ text: "Real.", sources: [{ entryId: "c", quote: "" }] }], changesSinceLast: null };
+    const calls = [];
+    globalThis.fetch = (url, init) => {
+      calls.push(url);
+      if (url.includes("test-model")) {
+        return new Promise((_, reject) => {
+          init.signal.addEventListener("abort", () => reject(init.signal.reason));
+        });
+      }
+      return Promise.resolve(Response.json({ candidates: [{ finishReason: "STOP", content: { parts: [{ text: JSON.stringify(answer) }] } }] }));
+    };
+    const response = await worker.fetch(post(validRequest()), { ...env, ATTEMPT_TIMEOUT_MS: "50" });
+    assert.equal(response.status, 200);
+    assert.equal(calls.length, 2);
+    assert.match(calls[1], /backup-model/);
+  });
+
+  test("answers 504 when every model hangs", async () => {
+    const calls = [];
+    globalThis.fetch = (url, init) => {
+      calls.push(url);
+      return new Promise((_, reject) => {
+        init.signal.addEventListener("abort", () => reject(init.signal.reason));
+      });
+    };
+    const response = await worker.fetch(post(validRequest()), { ...env, ATTEMPT_TIMEOUT_MS: "50" });
+    assert.equal(response.status, 504);
+    assert.equal(calls.length, 3);
+  });
+
   test("does not retry an error that is not about load", async () => {
     const calls = stubModel({}, { status: 400 });
     const response = await worker.fetch(post(validRequest()), env);
