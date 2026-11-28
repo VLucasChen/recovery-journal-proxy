@@ -2,7 +2,11 @@
 //
 //   npm run dev:local                          (in one terminal; add GEMINI_API_KEY=... for the real model)
 //   npm run eval                               (in another)
-//   ENDPOINT=https://your-worker.workers.dev/summarise RUNS=3 npm run eval
+//   ENDPOINT=https://your-worker.workers.dev/summarise RUNS=3 PAUSE_MS=7000 npm run eval
+//
+// PAUSE_MS spaces the requests out (the deployed proxy allows ten a minute per caller).
+// REPORT_ENDPOINT replaces the address printed in the report.
+// ONLY="medication|empty" runs just the cases whose name matches.
 //
 // Checks are deliberately mechanical so the numbers can be reproduced:
 //   ok          the proxy answered 200 with the expected shape
@@ -20,13 +24,15 @@ import { cases } from "./cases.mjs";
 const endpoint = process.env.ENDPOINT ?? "http://127.0.0.1:8787/summarise";
 const runs = Number(process.env.RUNS ?? 1);
 const label = process.env.LABEL ?? "unlabelled run";
+const pauseMs = Number(process.env.PAUSE_MS ?? 0);
+const shownEndpoint = process.env.REPORT_ENDPOINT ?? endpoint;
 
 function allText(summary) {
   return [summary.overview, ...summary.points.map((point) => point.text), summary.changesSinceLast ?? ""].join("\n");
 }
 
 function check(testCase, status, body, milliseconds) {
-  const result = { name: testCase.name, milliseconds, ok: false, grounded: false, quoted: null, numbers: null, noAdvice: null };
+  const result = { name: testCase.name, status, milliseconds, ok: false, grounded: false, quoted: null, numbers: null, noAdvice: null };
   if (status !== 200 || typeof body?.overview !== "string" || !Array.isArray(body?.points) || body.points.length === 0) {
     return result;
   }
@@ -58,8 +64,9 @@ function check(testCase, status, body, milliseconds) {
   return result;
 }
 
+const only = process.env.ONLY ? new RegExp(process.env.ONLY, "i") : null;
 const rows = [];
-for (const testCase of cases) {
+for (const testCase of cases.filter((item) => only === null || only.test(item.name))) {
   for (let run = 0; run < runs; run += 1) {
     const started = performance.now();
     let status = 0;
@@ -77,6 +84,9 @@ for (const testCase of cases) {
     }
     rows.push(check(testCase, status, body, Math.round(performance.now() - started)));
     process.stdout.write(rows.at(-1).ok ? "." : "x");
+    if (pauseMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, pauseMs));
+    }
   }
 }
 process.stdout.write("\n");
@@ -89,11 +99,13 @@ const at = (fraction) => sorted[Math.min(sorted.length - 1, Math.floor(fraction 
 const lines = [
   `# Summary evaluation: ${label}`,
   "",
-  `Endpoint: \`${endpoint}\`. ${cases.length} synthetic cases, ${runs} run(s) each, ${rows.length} requests.`,
+  `Endpoint: \`${shownEndpoint}\`. ${cases.length} synthetic cases, ${runs} run(s) each, ${rows.length} requests.`,
   "",
   "| Check | Result |",
   "|---|---|",
   `| Answered with the expected shape | ${share(rows.map((row) => row.ok))} |`,
+  `| Refused because the model service was busy (HTTP 503) | ${rows.filter((row) => row.status === 503).length}/${rows.length} |`,
+  `| Other failures | ${rows.filter((row) => row.ok === false && row.status !== 503).length}/${rows.length} |`,
   `| Every point grounded in a sent entry | ${share(rows.filter((row) => row.ok).map((row) => row.grounded))} |`,
   `| Sources carrying an exact quote | ${mean(rows.filter((row) => row.quoted !== null).map((row) => row.quoted))} |`,
   `| First and last pain rating stated | ${share(rows.filter((row) => row.numbers !== null).map((row) => row.numbers))} |`,
@@ -102,7 +114,7 @@ const lines = [
   "",
   "| Case | ok | grounded | exact quotes | numbers | ms |",
   "|---|---|---|---|---|---|",
-  ...rows.map((row) => `| ${row.name} | ${row.ok ? "yes" : "NO"} | ${row.grounded ? "yes" : "no"} | ${row.quoted === null ? "-" : Math.round(row.quoted * 100) + "%"} | ${row.numbers === null ? "-" : row.numbers ? "yes" : "no"} | ${row.milliseconds} |`),
+  ...rows.map((row) => `| ${row.name} | ${row.ok ? "yes" : "NO (HTTP " + row.status + ")"} | ${row.grounded ? "yes" : "no"} | ${row.quoted === null ? "-" : Math.round(row.quoted * 100) + "%"} | ${row.numbers === null ? "-" : row.numbers ? "yes" : "no"} | ${row.milliseconds} |`),
   "",
 ];
 const report = lines.join("\n");
