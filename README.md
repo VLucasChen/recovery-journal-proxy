@@ -13,6 +13,8 @@ the Worker attaches the key, asks the model for a summary in a fixed shape,
 checks the answer, and returns it. The Worker has no database and keeps
 nothing.
 
+The request and response formats, error codes and limits are in [docs/API.md](docs/API.md).
+
 ## What it checks
 
 - **The request.** Dates, ratings from 0 to 10, at most 62 entries, notes of
