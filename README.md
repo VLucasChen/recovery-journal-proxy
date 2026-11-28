@@ -1,5 +1,8 @@
 # Recovery Journal summary proxy
 
+[![Test](https://github.com/VLucasChen/recovery-journal-proxy/actions/workflows/test.yml/badge.svg)](https://github.com/VLucasChen/recovery-journal-proxy/actions/workflows/test.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 A Cloudflare Worker that sits between the Recovery Journal iOS app and
 Google's Gemini model, which writes its summaries.
 
