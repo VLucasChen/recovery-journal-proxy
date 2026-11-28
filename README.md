@@ -144,3 +144,15 @@ address, followed by `/summarise`, in `SummaryService.swift` in the app as
 
 To change the model, edit `MODEL` in `wrangler.toml` and deploy again. The
 current model names are listed at https://ai.google.dev/gemini-api/docs/models.
+
+## Evaluating the summaries
+
+`eval/` runs synthetic journals through a running proxy and reports mechanical checks: whether the answer has the expected shape, whether every point is grounded in an entry that was sent, how many sources carry a quote copied exactly from the note, whether the first and last pain ratings are stated, whether advice or diagnosis appears, and whether an instruction hidden in a note is obeyed. The cases cover 3 to 62 entries, camera measurements, a previous summary, empty notes, a medication mention, a prompt injection and a note in another language. Everything in them is made up.
+
+```bash
+npm run dev:local                    # add GEMINI_API_KEY=... to use the real model
+npm run eval                         # in a second terminal
+RUNS=3 OUT=eval/results.md LABEL="gemini-3.5-flash" npm run eval
+```
+
+Without an API key the proxy uses a stand-in model, which only shows that the harness works; its numbers say nothing about Gemini. No results from the real model are published here yet.
