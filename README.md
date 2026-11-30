@@ -158,3 +158,9 @@ RUNS=3 OUT=eval/results.md LABEL="gemini-3.5-flash" npm run eval
 ```
 
 Without an API key the proxy uses a stand-in model, which only shows that the harness works; its numbers say nothing about Gemini. No results from the real model are published here yet.
+
+## Contact
+
+**Lucas Huang** · [github.com/VLucasChen](https://github.com/VLucasChen) · [linkedin.com/in/lucasvchen](https://www.linkedin.com/in/lucasvchen)
+
+MIT licence, see [LICENSE](LICENSE).
