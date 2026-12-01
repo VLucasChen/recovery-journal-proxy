@@ -13,8 +13,6 @@ the Worker attaches the key, asks the model for a summary in a fixed shape,
 checks the answer, and returns it. The Worker has no database and keeps
 nothing.
 
-The request and response formats, error codes and limits are in [docs/API.md](docs/API.md).
-
 ## What it checks
 
 - **The request.** Dates, ratings from 0 to 10, at most 62 entries, notes of
@@ -38,57 +36,7 @@ The request and response formats, error codes and limits are in [docs/API.md](do
 
 ## API
 
-`POST /summarise`
-
-```json
-{
-  "periodStart": "2026-09-28",
-  "periodEnd": "2026-10-04",
-  "entries": [
-    {
-      "id": "6F1C…",
-      "date": "2026-09-28",
-      "note": "Shoulder stiff in the morning.",
-      "painLevel": 6,
-      "mobility": 4,
-      "measurements": [{ "side": "right", "peakAngle": 97 }]
-    }
-  ],
-  "previousSummary": {
-    "periodStart": "2026-09-21",
-    "periodEnd": "2026-09-27",
-    "overview": "…",
-    "points": ["…"]
-  }
-}
-```
-
-`previousSummary` may be `null`. `measurements` may be omitted.
-
-A successful answer:
-
-```json
-{
-  "overview": "…",
-  "points": [
-    { "text": "…", "sources": [{ "entryId": "6F1C…", "quote": "Shoulder stiff in the morning." }] }
-  ],
-  "changesSinceLast": "…"
-}
-```
-
-Errors are `{ "error": { "code": "…", "message": "…" } }`:
-
-| Status | Code | Meaning |
-|---|---|---|
-| 400 | `invalid_json`, `invalid_request` | The app sent something malformed |
-| 404, 405 | `not_found`, `method_not_allowed` | Wrong path or method |
-| 413 | `too_large` | Request over 200 KB |
-| 429 | `rate_limited` | Only when the optional rate limit is on |
-| 500 | `not_configured` | No API key set on the Worker |
-| 502 | `upstream_failed`, `invalid_model_output` | The model failed, or answered in the wrong shape |
-| 503 | `upstream_failed` | Gemini is busy, or the free tier's quota is used up |
-| 504 | `upstream_failed` | The model took more than 45 seconds |
+One endpoint, `POST /summarise`. The app sends the entries for a period and gets back an overview and points, each with its sources. Request and response formats, error codes and limits are in [docs/API.md](docs/API.md).
 
 ## Tests
 
