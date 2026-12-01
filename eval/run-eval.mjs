@@ -65,9 +65,25 @@ function check(testCase, status, body, milliseconds) {
 }
 
 const only = process.env.ONLY ? new RegExp(process.env.ONLY, "i") : null;
+
+// ORDER="1,2,3,1,2" runs exactly those cases, numbered from 1 as in `LIST=1 npm run eval`,
+// in that order, repeats allowed. It lets one day's free-tier quota be spent exactly.
+// Otherwise every case that matches ONLY runs `runs` times.
+if (process.env.LIST) {
+  cases.forEach((item, index) => console.log(`${index + 1}. ${item.name}`));
+  process.exit(0);
+}
+const plan = process.env.ORDER
+  ? process.env.ORDER.split(",").map((number) => {
+      const found = cases[Number(number) - 1];
+      if (!found) throw new Error(`ORDER names case ${number}, but there are only ${cases.length} cases.`);
+      return found;
+    })
+  : cases.filter((item) => only === null || only.test(item.name)).flatMap((item) => Array(runs).fill(item));
+
 const rows = [];
-for (const testCase of cases.filter((item) => only === null || only.test(item.name))) {
-  for (let run = 0; run < runs; run += 1) {
+for (const testCase of plan) {
+  {
     const started = performance.now();
     let status = 0;
     let body = null;
@@ -99,7 +115,7 @@ const at = (fraction) => sorted[Math.min(sorted.length - 1, Math.floor(fraction 
 const lines = [
   `# Summary evaluation: ${label}`,
   "",
-  `Endpoint: \`${shownEndpoint}\`. ${cases.length} synthetic cases, ${runs} run(s) each, ${rows.length} requests.`,
+  `Endpoint: \`${shownEndpoint}\`. ${new Set(rows.map((row) => row.name)).size} synthetic cases, ${rows.length} requests.`,
   "",
   "| Check | Result |",
   "|---|---|",
