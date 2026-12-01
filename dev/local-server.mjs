@@ -21,6 +21,11 @@ const useRealModel = Boolean(process.env.GEMINI_API_KEY);
 const env = {
   GEMINI_API_KEY: process.env.GEMINI_API_KEY ?? "local-stand-in",
   MODEL: process.env.MODEL,
+  // Set FALLBACK_MODEL to the same value as MODEL to keep a run on one model, for example
+  // when comparing models. Without it, a busy answer is retried on the default fallback.
+  FALLBACK_MODEL: process.env.FALLBACK_MODEL,
+  RETRY_DELAY_MS: process.env.RETRY_DELAY_MS,
+  ATTEMPT_TIMEOUT_MS: process.env.ATTEMPT_TIMEOUT_MS,
 };
 
 function firstSentence(note) {

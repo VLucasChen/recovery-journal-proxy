@@ -118,6 +118,16 @@ const lines = [
   "",
 ];
 const report = lines.join("\n");
+// OUT_JSON keeps every request's checks so several runs, models and days can be combined
+// later with eval/combine.mjs. EVAL_MODEL names the model the proxy was pinned to.
+if (process.env.OUT_JSON) {
+  writeFileSync(process.env.OUT_JSON, JSON.stringify({
+    label,
+    model: process.env.EVAL_MODEL ?? "unspecified",
+    date: new Date().toISOString().slice(0, 10),
+    rows,
+  }, null, 2));
+}
 console.log(report);
 if (process.env.OUT) {
   writeFileSync(process.env.OUT, report);
