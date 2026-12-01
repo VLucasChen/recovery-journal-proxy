@@ -4,6 +4,9 @@
   "private": true,
   "description": "Serverless proxy that keeps the language model API key off the Recovery Journal app.",
   "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "test": "node --test \"test/*.test.mjs\"",
     "dev:local": "node dev/local-server.mjs",

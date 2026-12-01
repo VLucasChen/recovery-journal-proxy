@@ -44,6 +44,9 @@ One endpoint, `POST /summarise`. The app sends the entries for a period and gets
 npm test
 ```
 
+Node 24 or newer is needed. On Node 22, seven of the 29 tests are cancelled, because
+`AbortSignal.timeout` does not keep the process running there. CI uses Node 24.
+
 The model is replaced with a stub in every test, so they run offline and cost
 nothing.
 
