@@ -3,7 +3,7 @@
 // these run offline and cost nothing.
 
 import assert from "node:assert/strict";
-import { afterEach, describe, test } from "node:test";
+import { afterEach, describe, mock, test } from "node:test";
 
 import worker from "../src/index.js";
 import { parseModelSummary, parseSummaryRequest } from "../src/summary.js";
@@ -242,6 +242,28 @@ describe("worker", () => {
     const response = await worker.fetch(post(validRequest()), { ...env, ATTEMPT_TIMEOUT_MS: "50" });
     assert.equal(response.status, 504);
     assert.equal(calls.length, 3);
+  });
+
+  test("logs only the status and category of a model error, never its text", async () => {
+    const errors = mock.method(console, "error", () => {});
+    const secret = "Quota exceeded for project 123456789 and account someone@example.com";
+    let call = 0;
+    globalThis.fetch = async () => {
+      call += 1;
+      if (call === 1) {
+        return Response.json({ error: { code: 429, message: secret, status: "RESOURCE_EXHAUSTED" } }, { status: 429 });
+      }
+      return new Response(`plain text with ${secret}`, { status: 503 });
+    };
+    try {
+      await worker.fetch(post(validRequest()), env);
+      const logged = errors.mock.calls.map((entry) => entry.arguments.join(" ")).join("\n");
+      assert.match(logged, /429 RESOURCE_EXHAUSTED/);
+      assert.match(logged, /503 unknown/);
+      assert.doesNotMatch(logged, /someone@example\.com|123456789|plain text/);
+    } finally {
+      errors.mock.restore();
+    }
   });
 
   test("does not retry an error that is not about load", async () => {

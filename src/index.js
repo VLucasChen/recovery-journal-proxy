@@ -118,6 +118,17 @@ function busyRequestError() {
   return new RequestError(503, "upstream_failed", "The summary service is busy. Try again in a minute.");
 }
 
+/// Google's error answers carry a short upper-case category in `error.status`. Anything
+/// else in the body, including the message, is dropped.
+async function errorCategory(response) {
+  try {
+    const status = (await response.json())?.error?.status;
+    return typeof status === "string" && /^[A-Z_]{3,40}$/.test(status) ? status : "unknown";
+  } catch {
+    return "unknown";
+  }
+}
+
 async function askOnce(model, summaryRequest, env, timeoutMs) {
   let response;
   try {
@@ -154,9 +165,11 @@ async function askOnce(model, summaryRequest, env, timeoutMs) {
   }
 
   if (!response.ok) {
-    // The model provider's error body can mention account details, so it is
-    // logged for the owner rather than passed back to the app.
-    console.error(`${model} request failed`, response.status, await response.text());
+    // The model provider's error text can mention account details, so it is neither
+    // returned to the app nor logged. Only the status code and Google's short error
+    // category (for example RESOURCE_EXHAUSTED) are kept, which is enough to tell a quota
+    // problem from a bad request.
+    console.error(`${model} request failed`, response.status, await errorCategory(response));
     // 429 is also what the free tier answers once its per-minute quota is used.
     if (response.status === 429 || response.status === 503) {
       throw new BusyError();
