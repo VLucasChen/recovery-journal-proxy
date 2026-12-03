@@ -98,7 +98,7 @@ Every error has the same shape:
 ## Timing and retries
 
 - Each model call has its own 20 second limit, and the whole request, retries included, has a 50 second budget.
-- When the main model is busy, rate limited or too slow, the Worker tries once more on the fallback model. Both models are set in `wrangler.toml` (`MODEL`, `FALLBACK_MODEL`).
+- When the main model is busy, rate limited or too slow, the Worker makes up to three attempts within the 50 second budget: the main model, then the fallback model, then the main model again after a longer pause. Both models are set in `wrangler.toml` (`MODEL`, `FALLBACK_MODEL`).
 - The calling app waits up to 60 seconds, so a `503` or `504` is returned before the app gives up.
 
 ## Rate limit

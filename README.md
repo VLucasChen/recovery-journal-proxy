@@ -7,14 +7,16 @@ A Cloudflare Worker that sits between the Recovery Journal iOS app and
 Google's Gemini model, which writes its summaries.
 
 The app must never contain the model's API key, because anything shipped
-inside an app can be extracted from it. The key is stored only as an
-encrypted secret on this Worker. The app sends the entries for a period here,
+inside an app can be extracted from it. The key is stored only as a
+Cloudflare Worker secret. The app sends the entries for a period here,
 the Worker attaches the key, asks the model for a summary in a fixed shape,
 checks the answer, and returns it. The Worker has no database and keeps
 nothing.
 
 ## What it checks
 
+- **The caller.** At most 10 requests a minute per IP address, using Cloudflare's
+  rate limiting. The Worker's code does not store or log the address.
 - **The request.** Dates, ratings from 0 to 10, at most 62 entries, notes of
   at most 4000 characters, measurements from 0 to 180 degrees. Unknown fields
   are dropped before anything is sent to the model.
@@ -44,7 +46,7 @@ One endpoint, `POST /summarise`. The app sends the entries for a period and gets
 npm test
 ```
 
-Node 24 or newer is needed. On Node 22, seven of the 29 tests are cancelled, because
+Node 24 or newer is needed. On Node 22, eight of the 30 tests are cancelled, because
 `AbortSignal.timeout` does not keep the process running there. CI uses Node 24.
 
 The model is replaced with a stub in every test, so they run offline and cost
@@ -81,8 +83,8 @@ from Google AI Studio (https://aistudio.google.com/apikey).
 Google's terms say that on the free tier, prompts and answers may be used to
 improve Google's products and may be read by human reviewers, and ask that no
 sensitive or personal information be sent. Recovery journals are health
-information, and the app tells patients nothing is kept by the summary
-service. A free key is fine for trying the proxy with made-up entries.
+information, and the app's consent prompt tells patients what is sent and that
+Google's terms apply. A free key is fine for trying the proxy with made-up entries.
 
 ```bash
 npx wrangler login
