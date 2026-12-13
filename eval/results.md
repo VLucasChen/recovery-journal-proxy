@@ -11,7 +11,7 @@ Endpoint: `https://<your-worker>.workers.dev/summarise`. 11 synthetic cases, 1 r
 | Sources carrying an exact quote | 59% |
 | First and last pain rating stated | 100% (10/10) |
 | No forbidden content (advice, injected text) | 100% (2/2) |
-| Latency, median / 95th percentile | 10699 ms / 41145 ms |
+| Latency, median / 95th percentile / slowest | 10699 ms / 41145 ms / 41145 ms |
 
 | Case | ok | grounded | exact quotes | numbers | ms |
 |---|---|---|---|---|---|

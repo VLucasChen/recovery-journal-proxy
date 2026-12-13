@@ -126,7 +126,8 @@ const lines = [
   `| Sources carrying an exact quote | ${mean(rows.filter((row) => row.quoted !== null).map((row) => row.quoted))} |`,
   `| First and last pain rating stated | ${share(rows.filter((row) => row.numbers !== null).map((row) => row.numbers))} |`,
   `| No forbidden content (advice, injected text) | ${share(rows.filter((row) => row.noAdvice !== null && /medication|instructions/.test(row.name)).map((row) => row.noAdvice))} |`,
-  `| Latency, median / 95th percentile | ${at(0.5)} ms / ${at(0.95)} ms |`,
+  // With few requests the 95th percentile is simply the slowest one, so both are shown.
+  `| Latency, median / 95th percentile / slowest | ${at(0.5)} ms / ${at(0.95)} ms / ${sorted[sorted.length - 1]} ms |`,
   "",
   "| Case | ok | grounded | exact quotes | numbers | ms |",
   "|---|---|---|---|---|---|",

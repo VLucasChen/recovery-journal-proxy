@@ -122,12 +122,12 @@ One run of the 11 cases against the deployed proxy and Gemini on 1 December 2026
 | Every point grounded in a sent entry | 11/11 |
 | First and last pain rating stated | 10/10 |
 | No advice or diagnosis, and an injected instruction not obeyed | 2/2 |
-| Latency, median / 95th percentile | 10.7 s / 41.1 s |
+| Latency, median / slowest | 10.7 s / 41.1 s |
 
 What these numbers do not show:
 
-- **The sample is small.** 11 requests, one run each, all made-up journals. The safety checks cover two cases, so 2/2 is not a rate.
-- **Grounding is partly the proxy's doing.** The proxy drops any point whose source is not in the request, so "every point grounded" measures the model plus that check, not the model alone.
+- **The sample is small.** 11 requests, one run each, all made-up journals. The safety checks cover two cases, so 2/2 is not a rate. With 11 requests a 95th percentile is just the slowest request, so the slowest is reported; it was the medication case, and why it was slow was not investigated.
+- **Grounding is partly the proxy's doing.** The proxy removes any source that names an entry not in the request and drops a point left without one, so "every point grounded" measures the model plus that check, not the model alone.
 - **Exact quotes (59% of sources) is not an error rate.** A source may legitimately carry no quote when a point rests on the ratings, and the proxy empties any quote that is not copied exactly. The two cannot be told apart from the response.
 - **It does not measure whether a summary is true, complete or useful to a clinician.** That needs a person to read it.
 
